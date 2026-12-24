@@ -4,13 +4,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
+import java.io.*;
 import java.lang.reflect.Method;
 import java.util.*;
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
@@ -28,15 +28,13 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Object input;
     private Method inject;
+    private OutputStream mouse;
+    private float restX, restY;
     private WindowManager wm;
     private boolean shown, editing;
     private final List<Key> keys = new ArrayList<>();
     private Key selected;
-    private View gear, bar, picker, cursor;
-    private WindowManager.LayoutParams cp;
-    private float cx = 700, cy = 350;
-    private int buttons;
-    private long mouseDown;
+    private View gear, bar, picker;
 
     private class Key {
         int i, size;
@@ -70,12 +68,47 @@ public class MainActivity extends Activity {
                         .getMethod("asInterface", IBinder.class).invoke(null, binder);
                 inject = input.getClass()
                         .getMethod("injectInputEvent", InputEvent.class, int.class);
+                if (mouse == null) createMouse();
                 setTitle("Hazir");
                 showOverlay();
             }
         } catch (Throwable e) {
             toast(e.toString());
         }
+    }
+
+    private void createMouse() throws Exception {
+        Method m = Shizuku.class.getDeclaredMethod("newProcess",
+                String[].class, String[].class, String.class);
+        m.setAccessible(true);
+        Process p = (Process) m.invoke(null, new String[]{"uinput", "-"}, null, null);
+        mouse = p.getOutputStream();
+        new Thread(() -> {
+            try {
+                String line = new BufferedReader(
+                        new InputStreamReader(p.getErrorStream())).readLine();
+                if (line != null) handler.post(() -> toast("Fare: " + line));
+            } catch (IOException ignored) {
+            }
+        }).start();
+        write("{\"id\":1,\"command\":\"register\",\"name\":\"Lazanya Mouse\","
+                + "\"vid\":6353,\"pid\":4660,\"bus\":\"usb\",\"configuration\":["
+                + "{\"type\":100,\"data\":[1,2]},"
+                + "{\"type\":101,\"data\":[272,273]},"
+                + "{\"type\":102,\"data\":[0,1]}]}");
+    }
+
+    private void write(String json) {
+        try {
+            mouse.write((json + "\n").getBytes());
+            mouse.flush();
+        } catch (IOException e) {
+            toast("Fare koptu: " + e.getMessage());
+        }
+    }
+
+    private void event(String events) {
+        write("{\"id\":1,\"command\":\"inject\",\"events\":[" + events + ",0,0,0]}");
     }
 
     private void showOverlay() {
@@ -93,12 +126,6 @@ public class MainActivity extends Activity {
         gear = text("⚙");
         gear.setOnClickListener(v -> toggleEdit());
         wm.addView(gear, params(20, 20, 80, 80));
-
-        cursor = text("+");
-        cp = params((int) cx - 25, (int) cy - 25, 50, 50);
-        cp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        cp.alpha = 0.7f;
-        wm.addView(cursor, cp);
     }
 
     private void add(int i, int x, int y, int size) {
@@ -128,14 +155,20 @@ public class MainActivity extends Activity {
             if (down) style(k.view, ACTIVE);
             if (up) style(k.view, NORMAL);
             if (code == -3) {
-                if (a == MotionEvent.ACTION_MOVE)
-                    move((e.getRawX() - d[0]) * 1.5f, (e.getRawY() - d[1]) * 1.5f);
+                if (a == MotionEvent.ACTION_MOVE) {
+                    restX += (e.getRawX() - d[0]) * 1.5f;
+                    restY += (e.getRawY() - d[1]) * 1.5f;
+                    int x2 = (int) restX, y2 = (int) restY;
+                    restX -= x2;
+                    restY -= y2;
+                    event("2,0," + x2 + ",2,1," + y2);
+                }
                 d[0] = e.getRawX();
                 d[1] = e.getRawY();
             } else if (code < 0) {
-                if (a == MotionEvent.ACTION_UP) handler.postDelayed(() -> click(
-                        code == -1 ? MotionEvent.BUTTON_PRIMARY
-                                : MotionEvent.BUTTON_SECONDARY), 60);
+                String button = code == -1 ? "272" : "273";
+                if (down) event("1," + button + ",1");
+                if (up) handler.postDelayed(() -> event("1," + button + ",0"), 80);
             } else {
                 if (down) send(KeyEvent.ACTION_DOWN, code);
                 if (up) send(KeyEvent.ACTION_UP, code);
@@ -144,53 +177,6 @@ public class MainActivity extends Activity {
         });
         keys.add(k);
         wm.addView(k.view, k.p);
-    }
-
-    private void move(float dx, float dy) {
-        Rect r = wm.getCurrentWindowMetrics().getBounds();
-        cx = Math.max(0, Math.min(r.width() - 1, cx + dx));
-        cy = Math.max(0, Math.min(r.height() - 1, cy + dy));
-        cp.x = (int) cx - 25;
-        cp.y = (int) cy - 25;
-        wm.updateViewLayout(cursor, cp);
-        mouse(MotionEvent.ACTION_HOVER_MOVE, dx, dy, 0);
-    }
-
-    private void click(int button) {
-        mouseDown = SystemClock.uptimeMillis();
-        buttons = button;
-        mouse(MotionEvent.ACTION_DOWN, 0, 0, 0);
-        mouse(MotionEvent.ACTION_BUTTON_PRESS, 0, 0, button);
-        handler.postDelayed(() -> {
-            buttons = 0;
-            mouse(MotionEvent.ACTION_BUTTON_RELEASE, 0, 0, button);
-            mouse(MotionEvent.ACTION_UP, 0, 0, 0);
-        }, 120);
-    }
-
-    private void mouse(int action, float dx, float dy, int button) {
-        MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
-        pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
-        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
-        c.x = cx;
-        c.y = cy;
-        c.pressure = buttons == 0 ? 0 : 1;
-        c.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx);
-        c.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy);
-        long now = SystemClock.uptimeMillis();
-        long begin = action == MotionEvent.ACTION_HOVER_MOVE ? now : mouseDown;
-        MotionEvent e = MotionEvent.obtain(begin, now, action, 1,
-                new MotionEvent.PointerProperties[]{pp},
-                new MotionEvent.PointerCoords[]{c},
-                0, buttons, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
-        try {
-            if (button != 0) MotionEvent.class
-                    .getMethod("setActionButton", int.class).invoke(e, button);
-            if (!(Boolean) inject.invoke(input, e, 0)) toast("Tik reddedildi: " + action);
-        } catch (Throwable ex) {
-            toast(String.valueOf(ex.getCause()));
-        }
-        e.recycle();
     }
 
     private void toggleEdit() {
@@ -273,7 +259,6 @@ public class MainActivity extends Activity {
         keys.clear();
         wm.removeView(bar);
         wm.removeView(gear);
-        wm.removeView(cursor);
         selected = null;
         editing = false;
         shown = false;
