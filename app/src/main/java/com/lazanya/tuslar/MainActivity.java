@@ -1,3 +1,4 @@
+
 package com.lazanya.tuslar;
 
 import android.app.Activity;
@@ -10,16 +11,29 @@ import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import java.lang.reflect.Method;
+import java.util.*;
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
 import rikka.shizuku.*;
 
 public class MainActivity extends Activity {
+    private static final String[] NAMES = {"W","A","S","D","SPACE","SHIFT","CTRL",
+            "E","Q","T","F","F5","ESC","1","2","3","4","5","6","7","8","9"};
+    private static final int[] CODES = {51,29,47,32,62,59,113,
+            33,45,48,34,135,111,8,9,10,11,12,13,14,15,16};
+
     private Object input;
     private Method inject;
     private WindowManager wm;
-    private boolean shown;
-    private long downTime;
-    private final int[] target = new int[2];
+    private boolean shown, editing;
+    private final List<Key> keys = new ArrayList<>();
+    private Key selected;
+    private View gear, bar, picker;
+
+    private class Key {
+        int i, size;
+        TextView view;
+        WindowManager.LayoutParams p;
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -38,7 +52,6 @@ public class MainActivity extends Activity {
             } else if (!Shizuku.pingBinder()) {
                 setTitle("Shizuku calismiyor");
             } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                setTitle("Shizuku izni yok");
                 Shizuku.requestPermission(1);
             } else {
                 HiddenApiBypass.addHiddenApiExemptions("");
@@ -52,7 +65,7 @@ public class MainActivity extends Activity {
                 showOverlay();
             }
         } catch (Throwable e) {
-            show(e);
+            toast(e.toString());
         }
     }
 
@@ -60,78 +73,127 @@ public class MainActivity extends Activity {
         if (shown) return;
         shown = true;
         wm = (WindowManager) getApplicationContext().getSystemService(WINDOW_SERVICE);
+        String saved = getPreferences(0).getString("keys",
+                "0,170,300,110;1,50,420,110;2,170,420,110;3,290,420,110;4,1350,450,130;");
+        for (String s : saved.split(";")) {
+            if (s.isEmpty()) continue;
+            String[] a = s.split(",");
+            add(Integer.parseInt(a[0]), Integer.parseInt(a[1]),
+                    Integer.parseInt(a[2]), Integer.parseInt(a[3]));
+        }
+        gear = text("⚙");
+        gear.setOnClickListener(v -> toggleEdit());
+        wm.addView(gear, params(20, 20, 80, 80));
+    }
 
-        TextView aim = button("HEDEF");
-        WindowManager.LayoutParams ap = params(600, 300);
-        aim.setOnTouchListener((v, e) -> {
-            ap.x = (int) e.getRawX() - v.getWidth() / 2;
-            ap.y = (int) e.getRawY() - v.getHeight() / 2;
-            wm.updateViewLayout(v, ap);
-            return true;
-        });
-
-        TextView jump = button("KİLİTLE");
-        jump.setOnTouchListener((v, e) -> {
+    private void add(int i, int x, int y, int size) {
+        Key k = new Key();
+        k.i = i;
+        k.size = size;
+        k.view = text(NAMES[i]);
+        k.p = params(x, y, size, size);
+        float[] d = new float[2];
+        k.view.setOnTouchListener((v, e) -> {
             int a = e.getActionMasked();
-            if (jump.getText().equals("KİLİTLE")) {
-                if (a == MotionEvent.ACTION_UP) {
-                    aim.getLocationOnScreen(target);
-                    target[0] += aim.getWidth() / 2;
-                    target[1] += aim.getHeight() / 2;
-                    wm.removeView(aim);
-                    jump.setText("ZIPLA");
+            if (editing) {
+                if (a == MotionEvent.ACTION_DOWN) {
+                    select(k);
+                    d[0] = e.getRawX() - k.p.x;
+                    d[1] = e.getRawY() - k.p.y;
+                } else if (a == MotionEvent.ACTION_MOVE) {
+                    k.p.x = (int) (e.getRawX() - d[0]);
+                    k.p.y = (int) (e.getRawY() - d[1]);
+                    wm.updateViewLayout(k.view, k.p);
                 }
             } else if (a == MotionEvent.ACTION_DOWN) {
-                send(MotionEvent.ACTION_DOWN);
+                send(KeyEvent.ACTION_DOWN, CODES[k.i]);
+                d[0] = SystemClock.uptimeMillis();
             } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                send(MotionEvent.ACTION_UP);
+                send(KeyEvent.ACTION_UP, CODES[k.i]);
             }
             return true;
         });
-
-        wm.addView(aim, ap);
-        wm.addView(jump, params(100, 300));
+        keys.add(k);
+        wm.addView(k.view, k.p);
     }
 
-    private void send(int action) {
-        long now = SystemClock.uptimeMillis();
-        if (action == MotionEvent.ACTION_DOWN) downTime = now;
-        MotionEvent e = MotionEvent.obtain(downTime, now, action, target[0], target[1], 0);
-        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        try {
-            inject.invoke(input, e, 0);
-        } catch (Throwable ex) {
-            show(ex);
+    private void toggleEdit() {
+        editing = !editing;
+        if (editing) {
+            LinearLayout row = new LinearLayout(this);
+            row.addView(tool("+ Ekle", () -> showPicker()));
+            row.addView(tool("Sil", () -> {
+                if (selected == null) return;
+                wm.removeView(selected.view);
+                keys.remove(selected);
+                selected = null;
+            }));
+            row.addView(tool("Büyüt", () -> resize(15)));
+            row.addView(tool("Küçült", () -> resize(-15)));
+            row.addView(tool("Kaydet", () -> toggleEdit()));
+            row.addView(tool("Kapat", () -> close()));
+            bar = row;
+            wm.addView(bar, params(130, 20, -2, -2));
+        } else {
+            save();
+            select(null);
+            closePicker();
+            wm.removeView(bar);
         }
-        e.recycle();
     }
 
-    private void show(Throwable e) {
-        if (e.getCause() != null) e = e.getCause();
-        setTitle(e.toString());
-        Toast.makeText(this, e.toString(), Toast.LENGTH_LONG).show();
+    private void showPicker() {
+        if (picker != null) return;
+        GridLayout g = new GridLayout(this);
+        g.setColumnCount(8);
+        for (int n = 0; n < NAMES.length; n++) {
+            int i = n;
+            g.addView(tool(NAMES[n], () -> {
+                add(i, 700, 300, 110);
+                closePicker();
+            }));
+        }
+        picker = g;
+        wm.addView(picker, params(130, 140, -2, -2));
     }
 
-    private TextView button(String text) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextColor(0xFFFFFFFF);
-        t.setBackgroundColor(0x88000000);
-        t.setGravity(Gravity.CENTER);
-        return t;
+    private void closePicker() {
+        if (picker != null) wm.removeView(picker);
+        picker = null;
     }
 
-    private WindowManager.LayoutParams params(int x, int y) {
-        WindowManager.LayoutParams p = new WindowManager.LayoutParams(180, 180,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT);
-        p.gravity = Gravity.TOP | Gravity.LEFT;
-        p.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        p.x = x;
-        p.y = y;
-        return p;
+    private void select(Key k) {
+        if (selected != null) selected.view.setBackgroundColor(0x88000000);
+        selected = k;
+        if (k != null) k.view.setBackgroundColor(0xCC2E7D32);
     }
-}
+
+    private void resize(int by) {
+        if (selected == null) return;
+        selected.size = Math.max(60, selected.size + by);
+        selected.p.width = selected.size;
+        selected.p.height = selected.size;
+        wm.updateViewLayout(selected.view, selected.p);
+    }
+
+    private void save() {
+        StringBuilder s = new StringBuilder();
+        for (Key k : keys)
+            s.append(k.i + "," + k.p.x + "," + k.p.y + "," + k.size + ";");
+        getPreferences(0).edit().putString("keys", s.toString()).apply();
+    }
+
+    private void close() {
+        save();
+        closePicker();
+        for (Key k : keys) wm.removeView(k.view);
+        keys.clear();
+        wm.removeView(bar);
+        wm.removeView(gear);
+        selected = null;
+        editing = false;
+        shown = false;
+    }
+
+    private void send(int action, int code) {
+        long now = SystemClock.uptimeMillis();
