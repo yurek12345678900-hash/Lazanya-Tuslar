@@ -328,6 +328,7 @@ public class MainActivity extends Activity {
         p.gravity = Gravity.TOP | Gravity.LEFT;
         p.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        if (w == -2) p.width = wm.getCurrentWindowMetrics().getBounds().width() - x - 10;
         p.x = x;
         p.y = y;
         return p;
