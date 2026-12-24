@@ -11,6 +11,7 @@ import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
+import java.lang.Process;
 import java.lang.reflect.Method;
 import java.util.*;
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
