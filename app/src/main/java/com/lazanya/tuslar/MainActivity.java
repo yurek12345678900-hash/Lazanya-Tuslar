@@ -20,6 +20,7 @@ public class MainActivity extends Activity {
     private final ServiceConnection connection = new ServiceConnection() {
         public void onServiceConnected(ComponentName n, IBinder b) {
             input = IInput.Stub.asInterface(b);
+            setTitle("Servis baglandi");
             showOverlay();
         }
         public void onServiceDisconnected(ComponentName n) { input = null; }
@@ -35,17 +36,27 @@ public class MainActivity extends Activity {
     }
 
     private void start() {
-        if (!Settings.canDrawOverlays(this)) {
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
-        } else if (!Shizuku.pingBinder()) {
-            toast("Önce Shizuku'yu başlat");
-        } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            Shizuku.requestPermission(1);
-        } else {
-            Shizuku.bindUserService(new Shizuku.UserServiceArgs(
-                    new ComponentName(getPackageName(), InputService.class.getName()))
-                    .daemon(false).processNameSuffix("input").version(1), connection);
+        try {
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } else if (!Shizuku.pingBinder()) {
+                setTitle("Shizuku calismiyor");
+            } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                setTitle("Shizuku izni yok");
+                Shizuku.requestPermission(1);
+            } else {
+                setTitle("Servise baglaniyor...");
+                Shizuku.bindUserService(new Shizuku.UserServiceArgs(
+                        new ComponentName(getPackageName(), InputService.class.getName()))
+                        .daemon(false).processNameSuffix("input").version(2), connection);
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (input == null) setTitle("Servis baglanmadi");
+                }, 5000);
+            }
+        } catch (Throwable e) {
+            setTitle(e.toString());
+            toast(e.toString());
         }
     }
 
