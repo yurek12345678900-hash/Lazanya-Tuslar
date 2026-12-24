@@ -1,10 +1,10 @@
-
 package com.lazanya.tuslar;
 
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
@@ -17,9 +17,11 @@ import rikka.shizuku.*;
 
 public class MainActivity extends Activity {
     private static final String[] NAMES = {"W","A","S","D","SPACE","SHIFT","CTRL",
-            "E","Q","T","F","F5","ESC","1","2","3","4","5","6","7","8","9"};
+            "E","Q","T","F","F5","ESC","1","2","3","4","5","6","7","8","9",
+            "SOL TIK","SAĞ TIK","FARE"};
     private static final int[] CODES = {51,29,47,32,62,59,113,
-            33,45,48,34,135,111,8,9,10,11,12,13,14,15,16};
+            33,45,48,34,135,111,8,9,10,11,12,13,14,15,16,
+            -1,-2,-3};
 
     private Object input;
     private Method inject;
@@ -27,7 +29,11 @@ public class MainActivity extends Activity {
     private boolean shown, editing;
     private final List<Key> keys = new ArrayList<>();
     private Key selected;
-    private View gear, bar, picker;
+    private View gear, bar, picker, cursor;
+    private WindowManager.LayoutParams cp;
+    private float cx = 700, cy = 350;
+    private int buttons;
+    private long mouseDown;
 
     private class Key {
         int i, size;
@@ -84,6 +90,12 @@ public class MainActivity extends Activity {
         gear = text("⚙");
         gear.setOnClickListener(v -> toggleEdit());
         wm.addView(gear, params(20, 20, 80, 80));
+
+        cursor = text("+");
+        cp = params((int) cx - 25, (int) cy - 25, 50, 50);
+        cp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        cp.alpha = 0.7f;
+        wm.addView(cursor, cp);
     }
 
     private void add(int i, int x, int y, int size) {
@@ -95,8 +107,11 @@ public class MainActivity extends Activity {
         float[] d = new float[2];
         k.view.setOnTouchListener((v, e) -> {
             int a = e.getActionMasked();
+            int code = CODES[k.i];
+            boolean down = a == MotionEvent.ACTION_DOWN;
+            boolean up = a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL;
             if (editing) {
-                if (a == MotionEvent.ACTION_DOWN) {
+                if (down) {
                     select(k);
                     d[0] = e.getRawX() - k.p.x;
                     d[1] = e.getRawY() - k.p.y;
@@ -105,16 +120,72 @@ public class MainActivity extends Activity {
                     k.p.y = (int) (e.getRawY() - d[1]);
                     wm.updateViewLayout(k.view, k.p);
                 }
-            } else if (a == MotionEvent.ACTION_DOWN) {
-                send(KeyEvent.ACTION_DOWN, CODES[k.i]);
-                d[0] = SystemClock.uptimeMillis();
-            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                send(KeyEvent.ACTION_UP, CODES[k.i]);
+            } else if (code == -3) {
+                if (a == MotionEvent.ACTION_MOVE)
+                    move((e.getRawX() - d[0]) * 1.5f, (e.getRawY() - d[1]) * 1.5f);
+                d[0] = e.getRawX();
+                d[1] = e.getRawY();
+            } else if (code < 0) {
+                int button = code == -1 ? MotionEvent.BUTTON_PRIMARY
+                        : MotionEvent.BUTTON_SECONDARY;
+                if (down) click(button, true);
+                if (up) click(button, false);
+            } else {
+                if (down) send(KeyEvent.ACTION_DOWN, code);
+                if (up) send(KeyEvent.ACTION_UP, code);
             }
             return true;
         });
         keys.add(k);
         wm.addView(k.view, k.p);
+    }
+
+    private void move(float dx, float dy) {
+        Rect r = wm.getCurrentWindowMetrics().getBounds();
+        cx = Math.max(0, Math.min(r.width() - 1, cx + dx));
+        cy = Math.max(0, Math.min(r.height() - 1, cy + dy));
+        cp.x = (int) cx - 25;
+        cp.y = (int) cy - 25;
+        wm.updateViewLayout(cursor, cp);
+        mouse(buttons == 0 ? MotionEvent.ACTION_HOVER_MOVE : MotionEvent.ACTION_MOVE,
+                dx, dy, 0);
+    }
+
+    private void click(int button, boolean down) {
+        if (down) {
+            buttons |= button;
+            mouseDown = SystemClock.uptimeMillis();
+            mouse(MotionEvent.ACTION_DOWN, 0, 0, 0);
+            mouse(MotionEvent.ACTION_BUTTON_PRESS, 0, 0, button);
+        } else {
+            buttons &= ~button;
+            mouse(MotionEvent.ACTION_BUTTON_RELEASE, 0, 0, button);
+            mouse(MotionEvent.ACTION_UP, 0, 0, 0);
+        }
+    }
+
+    private void mouse(int action, float dx, float dy, int button) {
+        MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
+        pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+        c.x = cx;
+        c.y = cy;
+        c.pressure = buttons == 0 ? 0 : 1;
+        c.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx);
+        c.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent e = MotionEvent.obtain(buttons == 0 ? now : mouseDown, now, action, 1,
+                new MotionEvent.PointerProperties[]{pp},
+                new MotionEvent.PointerCoords[]{c},
+                0, buttons, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        try {
+            if (button != 0) MotionEvent.class
+                    .getMethod("setActionButton", int.class).invoke(e, button);
+            inject.invoke(input, e, 0);
+        } catch (Throwable ex) {
+            toast(String.valueOf(ex.getCause()));
+        }
+        e.recycle();
     }
 
     private void toggleEdit() {
@@ -145,11 +216,11 @@ public class MainActivity extends Activity {
     private void showPicker() {
         if (picker != null) return;
         GridLayout g = new GridLayout(this);
-        g.setColumnCount(8);
+        g.setColumnCount(9);
         for (int n = 0; n < NAMES.length; n++) {
             int i = n;
             g.addView(tool(NAMES[n], () -> {
-                add(i, 700, 300, 110);
+                add(i, 700, 300, CODES[i] == -3 ? 300 : 110);
                 closePicker();
             }));
         }
@@ -190,6 +261,7 @@ public class MainActivity extends Activity {
         keys.clear();
         wm.removeView(bar);
         wm.removeView(gear);
+        wm.removeView(cursor);
         selected = null;
         editing = false;
         shown = false;
@@ -197,3 +269,46 @@ public class MainActivity extends Activity {
 
     private void send(int action, int code) {
         long now = SystemClock.uptimeMillis();
+        KeyEvent e = new KeyEvent(now, now, action, code, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
+        try {
+            inject.invoke(input, e, 0);
+        } catch (Throwable ex) {
+            toast(String.valueOf(ex.getCause()));
+        }
+    }
+
+    private TextView tool(String s, Runnable r) {
+        TextView t = text(s);
+        t.setPadding(24, 24, 24, 24);
+        t.setOnClickListener(v -> r.run());
+        return t;
+    }
+
+    private TextView text(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextColor(0xFFFFFFFF);
+        t.setBackgroundColor(0x88000000);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private WindowManager.LayoutParams params(int x, int y, int w, int h) {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        p.x = x;
+        p.y = y;
+        return p;
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+}
