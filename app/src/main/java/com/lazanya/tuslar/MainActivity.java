@@ -1,7 +1,7 @@
 package com.lazanya.tuslar;
 
 import android.app.Activity;
-import android.content.*;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.net.Uri;
@@ -9,22 +9,17 @@ import android.os.*;
 import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
-import rikka.shizuku.Shizuku;
+import java.lang.reflect.Method;
+import org.lsposed.hiddenapibypass.HiddenApiBypass;
+import rikka.shizuku.*;
 
 public class MainActivity extends Activity {
-    private IInput input;
+    private Object input;
+    private Method inject;
     private WindowManager wm;
     private boolean shown;
+    private long downTime;
     private final int[] target = new int[2];
-
-    private final ServiceConnection connection = new ServiceConnection() {
-        public void onServiceConnected(ComponentName n, IBinder b) {
-            input = IInput.Stub.asInterface(b);
-            setTitle("Servis baglandi");
-            showOverlay();
-        }
-        public void onServiceDisconnected(ComponentName n) { input = null; }
-    };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -46,17 +41,18 @@ public class MainActivity extends Activity {
                 setTitle("Shizuku izni yok");
                 Shizuku.requestPermission(1);
             } else {
-                setTitle("Servise baglaniyor...");
-                Shizuku.bindUserService(new Shizuku.UserServiceArgs(
-                        new ComponentName(getPackageName(), InputService.class.getName()))
-                        .daemon(false).processNameSuffix("input").version(2), connection);
-                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    if (input == null) setTitle("Servis baglanmadi");
-                }, 5000);
+                HiddenApiBypass.addHiddenApiExemptions("");
+                IBinder binder = new ShizukuBinderWrapper(
+                        SystemServiceHelper.getSystemService("input"));
+                input = Class.forName("android.hardware.input.IInputManager$Stub")
+                        .getMethod("asInterface", IBinder.class).invoke(null, binder);
+                inject = input.getClass()
+                        .getMethod("injectInputEvent", InputEvent.class, int.class);
+                setTitle("Hazir");
+                showOverlay();
             }
         } catch (Throwable e) {
-            setTitle(e.toString());
-            toast(e.toString());
+            show(e);
         }
     }
 
@@ -98,11 +94,22 @@ public class MainActivity extends Activity {
     }
 
     private void send(int action) {
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) downTime = now;
+        MotionEvent e = MotionEvent.obtain(downTime, now, action, target[0], target[1], 0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         try {
-            input.touch(action, target[0], target[1]);
-        } catch (Exception e) {
-            toast("Bağlantı koptu");
+            inject.invoke(input, e, 0);
+        } catch (Throwable ex) {
+            show(ex);
         }
+        e.recycle();
+    }
+
+    private void show(Throwable e) {
+        if (e.getCause() != null) e = e.getCause();
+        setTitle(e.toString());
+        Toast.makeText(this, e.toString(), Toast.LENGTH_LONG).show();
     }
 
     private TextView button(String text) {
@@ -126,9 +133,5 @@ public class MainActivity extends Activity {
         p.x = x;
         p.y = y;
         return p;
-    }
-
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
