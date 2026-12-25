@@ -2,6 +2,7 @@ package com.lazanya.tuslar;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -32,10 +33,11 @@ public class MainActivity extends Activity {
     private OutputStream mouse;
     private float restX, restY;
     private WindowManager wm;
-    private boolean shown, editing;
+    private boolean shown, editing, fromMenu;
     private final List<Key> keys = new ArrayList<>();
     private Key selected;
     private View gear, bar, picker;
+    private TextView status;
 
     private class Key {
         int i, size;
@@ -46,20 +48,77 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Button start = new Button(this);
-        start.setText("Başlat");
-        start.setOnClickListener(v -> start());
-        setContentView(start);
+        showMenu();
+    }
+
+    private void showMenu() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER);
+        page.setPadding(60, 60, 60, 60);
+        page.setBackgroundColor(0xFF121212);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        page.addView(logo, new LinearLayout.LayoutParams(260, 260));
+        label(page, "Lazanya Tuşlar", 28, 0xFFFFFFFF);
+        label(page, "Bedrock için ekran kontrolleri", 15, 0xFF9E9E9E);
+        menuButton(page, "▶  Başlat", 0xFF2E7D32, () -> start());
+        menuButton(page, "✎  Kontrolleri Düzenle", 0xFF1565C0, () -> editFromMenu());
+        status = label(page, "Önce Shizuku'yu başlat", 14, 0xFFFFB74D);
+        setContentView(page);
+    }
+
+    private TextView label(LinearLayout page, String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, 16, 0, 16);
+        page.addView(t);
+        return t;
+    }
+
+    private void menuButton(LinearLayout page, String s, int color, Runnable r) {
+        TextView t = text(s);
+        t.setTextSize(18);
+        t.setPadding(0, 40, 0, 40);
+        style(t, color);
+        t.setOnClickListener(v -> r.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, 24, 0, 0);
+        page.addView(t, lp);
+    }
+
+    private boolean overlayAllowed() {
+        if (Settings.canDrawOverlays(this)) return true;
+        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getPackageName())));
+        return false;
+    }
+
+    private void editFromMenu() {
+        if (!overlayAllowed()) return;
+        if (shown) close();
+        fromMenu = true;
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        TextView back = text("Tuşları sürükle, sonra ✓ Kaydet'e bas");
+        back.setBackgroundColor(0xFF121212);
+        setContentView(back);
+        handler.postDelayed(() -> {
+            showOverlay();
+            toggleEdit();
+        }, 700);
     }
 
     private void start() {
         try {
-            if (!Settings.canDrawOverlays(this)) {
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-            } else if (!Shizuku.pingBinder()) {
-                setTitle("Shizuku calismiyor");
+            if (!overlayAllowed()) return;
+            if (!Shizuku.pingBinder()) {
+                status.setText("Shizuku çalışmıyor");
             } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                status.setText("İzin ver, sonra tekrar Başlat'a bas");
                 Shizuku.requestPermission(1);
             } else {
                 HiddenApiBypass.addHiddenApiExemptions("");
@@ -70,7 +129,7 @@ public class MainActivity extends Activity {
                 inject = input.getClass()
                         .getMethod("injectInputEvent", InputEvent.class, int.class);
                 if (mouse == null) createMouse();
-                setTitle("Hazir");
+                status.setText("Hazır, oyunu açabilirsin");
                 showOverlay();
             }
         } catch (Throwable e) {
@@ -84,14 +143,6 @@ public class MainActivity extends Activity {
         m.setAccessible(true);
         Process p = (Process) m.invoke(null, new String[]{"uinput", "-"}, null, null);
         mouse = p.getOutputStream();
-        new Thread(() -> {
-            try {
-                String line = new BufferedReader(
-                        new InputStreamReader(p.getErrorStream())).readLine();
-                if (line != null) handler.post(() -> toast("Fare: " + line));
-            } catch (IOException ignored) {
-            }
-        }).start();
         write("{\"id\":1,\"command\":\"register\",\"name\":\"Lazanya Mouse\","
                 + "\"vid\":6353,\"pid\":4660,\"bus\":\"usb\",\"configuration\":["
                 + "{\"type\":100,\"data\":[1,2]},"
@@ -104,12 +155,14 @@ public class MainActivity extends Activity {
             mouse.write((json + "\n").getBytes());
             mouse.flush();
         } catch (IOException e) {
-            toast("Fare koptu: " + e.getMessage());
+            mouse = null;
+            toast("Fare koptu, Başlat'a tekrar bas");
         }
     }
 
     private void event(String events) {
-        write("{\"id\":1,\"command\":\"inject\",\"events\":[" + events + ",0,0,0]}");
+        if (mouse != null)
+            write("{\"id\":1,\"command\":\"inject\",\"events\":[" + events + ",0,0,0]}");
     }
 
     private void showOverlay() {
@@ -125,7 +178,10 @@ public class MainActivity extends Activity {
                     Integer.parseInt(a[2]), Integer.parseInt(a[3]));
         }
         gear = text("⚙");
-        gear.setOnClickListener(v -> toggleEdit());
+        gear.setOnClickListener(v -> {
+            if (fromMenu) close();
+            else toggleEdit();
+        });
         wm.addView(gear, params(20, 20, 80, 80));
     }
 
@@ -170,7 +226,6 @@ public class MainActivity extends Activity {
                 }
                 d[0] = e.getRawX();
                 d[1] = e.getRawY();
-                // Kısa dokunuş = sol tık
                 if (a == MotionEvent.ACTION_UP
                         && e.getEventTime() - e.getDownTime() < 250
                         && Math.hypot(e.getRawX() - d[2], e.getRawY() - d[3]) < 20) {
@@ -206,7 +261,10 @@ public class MainActivity extends Activity {
             });
             tool(row, "Büyüt", 0xFF424242, () -> resize(15));
             tool(row, "Küçült", 0xFF424242, () -> resize(-15));
-            tool(row, "✓ Kaydet", 0xFF1565C0, () -> toggleEdit());
+            tool(row, "✓ Kaydet", 0xFF1565C0, () -> {
+                if (fromMenu) close();
+                else toggleEdit();
+            });
             tool(row, "✕ Kapat", 0xFF424242, () -> close());
             bar = row;
             wm.addView(bar, params(130, 20, -2, -2));
@@ -265,15 +323,18 @@ public class MainActivity extends Activity {
     }
 
     private void close() {
-        save();
-        closePicker();
+        if (!shown) return;
+        if (editing) toggleEdit();
+        else save();
         for (Key k : keys) wm.removeView(k.view);
         keys.clear();
-        wm.removeView(bar);
         wm.removeView(gear);
-        selected = null;
-        editing = false;
         shown = false;
+        if (fromMenu) {
+            fromMenu = false;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showMenu();
+        }
     }
 
     private void send(int action, int code) {
