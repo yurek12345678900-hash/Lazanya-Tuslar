@@ -135,7 +135,7 @@ public class MainActivity extends Activity {
         k.size = size;
         k.view = text(NAMES[i]);
         k.p = params(x, y, size, size);
-        float[] d = new float[2];
+        float[] d = new float[4];
         k.view.setOnTouchListener((v, e) -> {
             int a = e.getActionMasked();
             int code = CODES[k.i];
@@ -156,6 +156,10 @@ public class MainActivity extends Activity {
             if (down) style(k.view, ACTIVE);
             if (up) style(k.view, NORMAL);
             if (code == -3) {
+                if (down) {
+                    d[2] = e.getRawX();
+                    d[3] = e.getRawY();
+                }
                 if (a == MotionEvent.ACTION_MOVE) {
                     restX += (e.getRawX() - d[0]) * 1.5f;
                     restY += (e.getRawY() - d[1]) * 1.5f;
@@ -166,6 +170,13 @@ public class MainActivity extends Activity {
                 }
                 d[0] = e.getRawX();
                 d[1] = e.getRawY();
+                // Kısa dokunuş = sol tık
+                if (a == MotionEvent.ACTION_UP
+                        && e.getEventTime() - e.getDownTime() < 250
+                        && Math.hypot(e.getRawX() - d[2], e.getRawY() - d[3]) < 20) {
+                    handler.postDelayed(() -> event("1,272,1"), 60);
+                    handler.postDelayed(() -> event("1,272,0"), 160);
+                }
             } else if (code < 0) {
                 String button = code == -1 ? "272" : "273";
                 if (down) event("1," + button + ",1");
